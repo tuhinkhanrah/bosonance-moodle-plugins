@@ -1,0 +1,19 @@
+<?php
+defined('MOODLE_INTERNAL') || die();
+
+class backup_qtype_bsexactmulti_plugin extends backup_qtype_plugin {
+    protected function define_question_plugin_structure() {
+        $plugin = $this->get_plugin_element(null, '../../qtype', 'bsexactmulti');
+        $wrapper = new backup_nested_element($this->get_recommended_name());
+        $plugin->add_child($wrapper);
+        $this->add_question_question_answers($wrapper);
+        $options = new backup_nested_element('multichoice', ['id'], [
+            'layout', 'single', 'shuffleanswers', 'correctfeedback', 'correctfeedbackformat',
+            'partiallycorrectfeedback', 'partiallycorrectfeedbackformat', 'incorrectfeedback',
+            'incorrectfeedbackformat', 'answernumbering', 'shownumcorrect', 'showstandardinstruction',
+        ]);
+        $wrapper->add_child($options);
+        $options->set_source_table('qtype_multichoice_options', ['questionid' => backup::VAR_PARENTID]);
+        return $plugin;
+    }
+}

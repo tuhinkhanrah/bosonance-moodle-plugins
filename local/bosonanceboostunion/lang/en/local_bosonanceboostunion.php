@@ -1,0 +1,34 @@
+<?php
+defined('MOODLE_INTERNAL') || die();
+
+$string['pluginname'] = 'Bosonance Boost Union manager';
+$string['bosonanceboostunion:manage'] = 'Manage Boost Union configuration';
+$string['privacy:metadata'] = 'The plugin stores site configuration only. Configuration changes are recorded by Moodle core logging.';
+$string['enablewrites'] = 'Enable manager writes';
+$string['enablewrites_desc'] = 'Allow reviewed patches through this manager and its web service. Native Boost Union editors remain independent. Keep disabled until tested on staging.';
+$string['adminrequired'] = 'Only site administrators may use the Boost Union manager.';
+$string['thememissing'] = 'The required Boost Union version is not installed or its settings are unavailable.';
+$string['invalidpatch'] = 'Invalid settings patch: {$a}';
+$string['invalidsetting'] = 'The setting is unknown, forced, read-only, or requires its native editor: {$a}';
+$string['invalidvalue'] = 'Invalid value for {$a}. Review the native setting type and available choices.';
+$string['writesdisabled'] = 'Manager writes are disabled. Enable them in the plugin settings after testing on staging.';
+$string['backuprequired'] = 'Confirm a current database and moodledata backup before applying.';
+$string['httpsrequired'] = 'Remote writes require an HTTPS Moodle site URL. Loopback development sites are allowed.';
+$string['staleplan'] = 'The preview does not match the site, user, patch, files, or current configuration. Preview again.';
+$string['lockfailed'] = 'Another manager operation is in progress. Try again later.';
+$string['writefailed'] = 'Native setting validation failed for {$a}. The database transaction was rolled back.';
+$string['callbackfailed'] = 'Settings were saved, but an update callback failed for {$a}. Purge caches and review the native editor before proceeding.';
+$string['settingschanged'] = 'Boost Union configuration updated';
+$string['intro'] = 'Inspect all registered Boost Union settings here. Use the native editors for their complete forms, file managers, conditional controls and dedicated resource management. The JSON patch tool below is preview-only unless writes are enabled and explicitly confirmed.';
+$string['nativeedit'] = 'Open native editor';
+$string['patch'] = 'Settings patch (JSON)';
+$string['preview'] = 'Preview patch';
+$string['apply'] = 'Apply reviewed patch';
+$string['backupconfirmed'] = 'I confirm a current database and moodledata backup';
+$string['applied'] = 'The reviewed patch was applied using native setting writers and update callbacks.';
+$string['previewnotice'] = 'No settings were changed. Review the diff before applying. Native write-time validation is repeated on apply; preview is not an SCSS compilation or visual check.';
+$string['search'] = 'Filter by setting name or label';
+$string['nativeonly'] = 'Native editor only';
+$string['configureplugin'] = 'Manager write controls';
+$string['currentvalue'] = 'Current value (JSON)';
+$string['patchhelp'] = 'Example: {"settings":[{"name":"theme_boost_union/scss","value":"body { color: #222; }"}]}. A fresh preview hash is required to apply. File settings accept an existing draft item ID belonging to the current user, not a filename. Instead of value, use "action":"reset" for a native default, or "action":"clear" to remove a stored file.';

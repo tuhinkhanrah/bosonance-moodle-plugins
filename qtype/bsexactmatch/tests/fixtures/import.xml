@@ -1,0 +1,15 @@
+<quiz>
+<question type="bsexactmatch">
+  <name><text>Imported exam matching</text></name>
+  <questiontext format="html"><text>Match the pairs.</text></questiontext>
+  <defaultgrade>4</defaultgrade>
+  <shuffleanswers>true</shuffleanswers>
+  <subquestion format="html">
+    <text><![CDATA[Frog <img src="@@PLUGINFILE@@/frog.png">]]></text>
+    <file name="frog.png" path="/" encoding="base64">dGVzdCBpbWFnZQ==</file>
+    <answer><text>Amphibian</text></answer>
+  </subquestion>
+  <subquestion format="html"><text>Cat</text><answer><text>Mammal</text></answer></subquestion>
+  <subquestion format="html"><text></text><answer><text>Insect</text></answer></subquestion>
+</question>
+</quiz>

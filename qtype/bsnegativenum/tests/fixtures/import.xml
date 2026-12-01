@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="bsnegativenum">
+    <name><text>Imported exam number</text></name>
+    <questiontext format="html"><text>Calculate the value.</text></questiontext>
+    <defaultgrade>4</defaultgrade>
+    <answer fraction="100"><text>2.5</text><tolerance>0.1</tolerance></answer>
+    <answer fraction="-25"><text>*</text><tolerance>0</tolerance></answer>
+  </question>
+</quiz>
