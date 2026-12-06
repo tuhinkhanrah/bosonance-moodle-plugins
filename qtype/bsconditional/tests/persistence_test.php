@@ -6,6 +6,25 @@ require_once($CFG->dirroot . '/question/engine/tests/helpers.php');
 require_once($CFG->dirroot . '/question/format/xml/format.php');
 
 final class persistence_test extends \advanced_testcase {
+    public function test_alternative_sets_roundtrip(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator()->get_plugin_generator('core_question');
+        $category = $generator->create_question_category();
+        $created = $generator->create_question('bsconditional', 'two_of_four', [
+            'category' => $category->id, 'partialfraction' => 0, 'wrongfraction' => -0.5,
+            'exactonly' => 1, 'acceptedsets' => '[[1],[1,3]]',
+        ]);
+        $loaded = \question_bank::load_question($created->id);
+        $this->assertSame([[1], [1, 3]], $loaded->acceptedsets);
+        $data = \question_load_questions([$created->id], 'qbe.idnumber')[$created->id];
+        \question_bank::get_qtype('bsconditional')->get_question_options($data);
+        $format = new \qformat_xml();
+        $xml = $format->writequestion($data);
+        $imported = $format->readquestions(["<quiz>\n", $xml, "</quiz>\n"]);
+        $this->assertCount(1, $imported);
+        $this->assertSame('[[1],[1,3]]', $imported[0]->acceptedsets);
+    }
     public function test_save_load_and_xml_roundtrip(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
@@ -26,6 +45,30 @@ final class persistence_test extends \advanced_testcase {
         $this->assertEquals(0, $imported[0]->single);
         $this->assertEquals(0.25, $imported[0]->partialfraction);
         $this->assertEquals(-0.25, $imported[0]->wrongfraction);
+        $this->assertSame('0', $imported[0]->exactonly);
+    }
+
+    public function test_exact_only_xml_and_database_roundtrip(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator()->get_plugin_generator('core_question');
+        $category = $generator->create_question_category();
+        $created = $generator->create_question('bsconditional', 'two_of_four', [
+            'category' => $category->id, 'partialfraction' => 0, 'wrongfraction' => -0.5, 'exactonly' => 1,
+        ]);
+        $this->assertEquals(1, $DB->get_field('qtype_bsconditional_options', 'exactonly', ['questionid' => $created->id]));
+        $question = \question_bank::load_question($created->id);
+        $this->assertEquals(1, $question->exactonly);
+        $data = \question_load_questions([$created->id], 'qbe.idnumber')[$created->id];
+        \question_bank::get_qtype('bsconditional')->get_question_options($data);
+        $format = new \qformat_xml();
+        $xml = $format->writequestion($data);
+        $this->assertStringContainsString('<exactonly>1</exactonly>', $xml);
+        $imported = $format->readquestions(["<quiz>\n", $xml, "</quiz>\n"]);
+        $this->assertCount(1, $imported);
+        $this->assertSame('1', $imported[0]->exactonly);
+        $this->assertEquals(-0.5, $imported[0]->wrongfraction);
     }
 
     public function test_missing_options_fail_closed(): void {
@@ -74,6 +117,49 @@ final class persistence_test extends \advanced_testcase {
 
     public function test_backup_restores_deleted_question(): void {
         $this->check_backup_restore(true);
+    }
+
+    public function test_backup_restores_exact_set_policy(): void {
+        $this->check_backup_restore(true, true);
+    }
+
+    public function test_backup_restores_alternative_exact_sets(): void {
+        $this->check_backup_restore(true, true, true);
+    }
+
+    public function test_quiz_usage_combines_positive_and_negative_marks(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $quiz = $generator->get_plugin_generator('mod_quiz')->create_instance([
+            'course' => $course->id, 'grade' => 8, 'sumgrades' => 8,
+        ]);
+        $qgenerator = $generator->get_plugin_generator('core_question');
+        $category = $qgenerator->create_question_category(['contextid' => \context_module::instance($quiz->cmid)->id]);
+        for ($i = 0; $i < 2; $i++) {
+            $question = $qgenerator->create_question('bsconditional', 'two_of_four', [
+                'category' => $category->id, 'partialfraction' => 0, 'wrongfraction' => -0.5, 'exactonly' => 1,
+            ]);
+            quiz_add_quiz_question($question->id, $quiz, 0, 4);
+        }
+        $student = $generator->create_user();
+        $generator->enrol_user($student->id, $course->id, 'student');
+        $this->setUser($student);
+        $quizobj = \mod_quiz\quiz_settings::create($quiz->id, $student->id);
+        $quba = \question_engine::make_questions_usage_by_activity('mod_quiz', $quizobj->get_context());
+        $quba->set_preferred_behaviour('deferredfeedback');
+        $attempt = quiz_create_attempt($quizobj, 1, null, time(), false, $student->id);
+        quiz_start_new_attempt($quizobj, $quba, $attempt, 1, time());
+        quiz_attempt_save_started($quizobj, $quba, $attempt);
+        $correct1 = $quba->get_question_attempt(1)->get_question()->get_correct_response();
+        $correct2 = $quba->get_question_attempt(2)->get_question()->get_correct_response();
+        $quba->process_action(1, $correct1);
+        $quba->process_action(2, [array_key_first($correct2) => 1]);
+        $quba->finish_all_questions();
+        $this->assertEquals(4, $quba->get_question_attempt(1)->get_mark());
+        $this->assertEquals(-2, $quba->get_question_attempt(2)->get_mark());
+        $this->assertEquals(2, $quba->get_total_mark());
     }
 
     public function test_portable_backup_restores_graded_attempt(): void {
@@ -131,7 +217,7 @@ final class persistence_test extends \advanced_testcase {
         $this->assertEquals(-0.25, $restoredquestion->wrongfraction);
     }
 
-    private function check_backup_restore(bool $deleteoriginal): void {
+    private function check_backup_restore(bool $deleteoriginal, bool $exactonly = false, bool $alternatives = false): void {
         global $CFG, $DB, $USER;
         require_once($CFG->dirroot . '/backup/util/includes/backup_includes.php');
         require_once($CFG->dirroot . '/backup/util/includes/restore_includes.php');
@@ -142,7 +228,14 @@ final class persistence_test extends \advanced_testcase {
         $destination = $deleteoriginal ? $generator->create_course() : $source;
         $qgenerator = $generator->get_plugin_generator('core_question');
         $category = $qgenerator->create_question_category(['contextid' => \context_course::instance($source->id)->id]);
-        $created = $qgenerator->create_question('bsconditional', 'two_of_four', ['category' => $category->id]);
+        $options = ['category' => $category->id];
+        if ($exactonly) {
+            $options += ['partialfraction' => 0, 'wrongfraction' => -0.5, 'exactonly' => 1];
+        }
+        if ($alternatives) {
+            $options['acceptedsets'] = '[[1],[1,3]]';
+        }
+        $created = $qgenerator->create_question('bsconditional', 'two_of_four', $options);
         if (!$deleteoriginal) {
             $answers = $DB->get_records('question_answers', ['question' => $created->id], 'id');
             $firstanswer = reset($answers);
@@ -183,8 +276,11 @@ final class persistence_test extends \advanced_testcase {
         $question->start_attempt(new \question_attempt_step(), 1);
         $this->assertEquals([1, \question_state::$gradedright],
             $question->grade_response(['choice0' => 1, 'choice2' => 1]));
-        $this->assertEquals([0.25, \question_state::$gradedpartial],
+        $this->assertEquals($alternatives ? [1, \question_state::$gradedright]
+                : ($exactonly ? [-0.5, \question_state::$gradedwrong] : [0.25, \question_state::$gradedpartial]),
             $question->grade_response(['choice0' => 1]));
+        $this->assertEquals((int)$exactonly, $question->exactonly);
+        $this->assertSame($alternatives ? [[1], [1, 3]] : [], $question->acceptedsets);
         if (!$deleteoriginal) {
             $this->assertEquals($created->id, $question->id);
         }

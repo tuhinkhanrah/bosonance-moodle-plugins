@@ -112,7 +112,7 @@ class primary_chapter {
     }
 
     public static function guard_course(int $courseid, bool $dryrun = true,
-            array $roles = ['subject']): \stdClass {
+            array $roles = ['subject'], bool $allowexistingusage = false): \stdClass {
         global $CFG, $DB;
 
         external\access::require_admin();
@@ -128,10 +128,7 @@ class primary_chapter {
                 || $owner->idnumber !== 'bcm:course:' . substr(hash('sha256', $owner->identity), 0, 32)
                 || !course_adoption::matches($course, $owner))) || $course->visible
                 || $course->format !== 'topics'
-                || $DB->record_exists_sql('SELECT 1 FROM {user_enrolments} ue
-                    JOIN {enrol} e ON e.id = ue.enrolid WHERE e.courseid = ?', [$courseid])
-                || $DB->record_exists_sql('SELECT 1 FROM {quiz_attempts} qa
-                    JOIN {quiz} q ON q.id = qa.quiz WHERE q.course = ?', [$courseid])) {
+                || (!$allowexistingusage && self::has_existing_usage($courseid))) {
             throw new \moodle_exception('primarychapterconflict', 'local_bosonancecoursemanager');
         }
         $contextid = $DB->get_field('context', 'id', [
@@ -151,6 +148,14 @@ class primary_chapter {
             require_capability('mod/' . $module . ':addinstance', $context);
         }
         return $course;
+    }
+
+    public static function has_existing_usage(int $courseid): bool {
+        global $DB;
+        return $DB->record_exists_sql('SELECT 1 FROM {user_enrolments} ue
+                JOIN {enrol} e ON e.id = ue.enrolid WHERE e.courseid = ?', [$courseid])
+            || $DB->record_exists_sql('SELECT 1 FROM {quiz_attempts} qa
+                JOIN {quiz} q ON q.id = qa.quiz WHERE q.course = ?', [$courseid]);
     }
 
     public static function chapter_identity(string $courseidentity, string $chapterid): array {

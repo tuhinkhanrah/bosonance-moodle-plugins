@@ -2,7 +2,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_bosonanceqbank';
-$plugin->version = 2026112807;
+$plugin->version = 2026120601;
 $plugin->requires = 2026100501;
 $plugin->maturity = MATURITY_ALPHA;
-$plugin->release = '1.3.9';
+$plugin->release = '1.3.11';

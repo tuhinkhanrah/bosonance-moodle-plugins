@@ -570,6 +570,190 @@ final class catalog_content_test extends \advanced_testcase {
         $this->assertSame($course->idnumber, $DB->get_field('course', 'idnumber', ['id' => $course->id]));
     }
 
+    public function test_assessment_year_migration_preserves_attempts_and_quiz_identity(): void {
+        global $DB;
+        $course = $this->course('assessment', ['exam' => 'jee-main']);
+        $this->structure($course, true);
+        $path = 'previous-year-question-bank/jee-main/2025/22-01-2025/shift-1/paper/english';
+        [$context, $importid, $sha] = $this->import($path);
+        $id = 'bcm:assessment:' . substr(hash('sha256', $course->idnumber . ':previous-year:' . $path), 0, 32);
+        $params = [(int)$course->id, 'previous-year', $path, '2025 - 22 Jan - Shift 1', $id,
+            $context, $importid, $sha, 60, 60];
+        $preview = assessment_quiz::run(...array_merge($params, [true, '']));
+        $created = assessment_quiz::run(...array_merge($params, [false, $preview['planhash']]));
+        $cm = get_coursemodule_from_id('quiz', $created['quizcmid'], $course->id, false, MUST_EXIST);
+        $mockpath = 'full-length-mock-papers/jee-main/2028/english/test_001/paper1';
+        [$mockcontext, $mockimport, $mocksha] = $this->import($mockpath);
+        $mockid = 'bcm:assessment:' . substr(hash('sha256', $course->idnumber . ':full-mock:' . $mockpath), 0, 32);
+        $mockparams = [(int)$course->id, 'full-mock', $mockpath, 'Mock Test 1', $mockid,
+            $mockcontext, $mockimport, $mocksha, 60, 60];
+        $mockpreview = assessment_quiz::run(...array_merge($mockparams, [true, '']));
+        $mockresult = assessment_quiz::run(...array_merge($mockparams, [false, $mockpreview['planhash']]));
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->get_plugin_generator('mod_quiz')->create_attempt($cm->instance, $student->id);
+        $quiz = $DB->get_record('quiz', ['id' => $cm->instance], '*', MUST_EXIST);
+        $DB->insert_record('quiz_grades', (object)[
+            'quiz' => $quiz->id, 'userid' => $student->id, 'grade' => 3, 'timemodified' => time(),
+        ]);
+        grade_update('mod/quiz', $course->id, 'mod', 'quiz', $quiz->id, 0,
+            (object)['userid' => $student->id, 'rawgrade' => 3]);
+        $gradeitem = $DB->get_record('grade_items', [
+            'courseid' => $course->id, 'itemmodule' => 'quiz', 'iteminstance' => $quiz->id,
+        ], '*', MUST_EXIST);
+        $gradebook = $DB->get_records('grade_grades', ['itemid' => $gradeitem->id]);
+        $attempts = $DB->get_records('quiz_attempts', ['quiz' => $quiz->id]);
+        $slots = $DB->get_records('quiz_slots', ['quizid' => $quiz->id]);
+        $grades = $DB->get_records('quiz_grades', ['quiz' => $quiz->id]);
+        $groupid = assessment_year_structure::year_identity($course->idnumber, 'previous-year', '2025');
+        $desired = ['course_identity' => $course->idnumber, 'layout' => 'assessment-years', 'sections' => [],
+            'assessment_sections' => [
+                ['id' => 'full-length-mock-tests', 'title' => 'Full Length Mock Tests', 'years' => [[
+                    'year' => '2028',
+                    'idnumber' => assessment_year_structure::year_identity($course->idnumber, 'full-mock', '2028'),
+                    'activities' => [['idnumber' => $mockid, 'title' => 'Mock Test 1', 'categorypath' => $mockpath,
+                        'expected_sha256' => $mocksha]],
+                ]]],
+                ['id' => 'previous-year-papers', 'title' => 'Previous Year Papers', 'years' => [[
+                    'year' => '2025', 'idnumber' => $groupid,
+                    'activities' => [['idnumber' => $id, 'title' => $params[3], 'categorypath' => $path,
+                        'expected_sha256' => $sha]],
+                ]]],
+            ]];
+        $json = json_encode($desired, JSON_THROW_ON_ERROR);
+        $template = str_repeat('a', 64);
+        $migration = course_structure::run((int)$course->id, $template, $json, true, '');
+        $this->assertSame([], $migration['blockers']);
+        $this->assertContains('move-assessment-quiz:' . $id, $migration['operations']);
+        $DB->set_field('quiz', 'intro', 'Changed after preview', ['id' => $quiz->id]);
+        try {
+            course_structure::run((int)$course->id, $template, $json, false, $migration['planhash']);
+            $this->fail('A stale migration preview must be rejected');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('pilotstale', $exception->errorcode);
+        }
+        $migration = course_structure::run((int)$course->id, $template, $json, true, '');
+        $quiz = $DB->get_record('quiz', ['id' => $quiz->id], '*', MUST_EXIST);
+        $result = course_structure::run((int)$course->id, $template, $json, false, $migration['planhash']);
+        $this->assertSame('applied', $result['action']);
+        $matches = module_identity::find((int)$course->id, $groupid);
+        $group = reset($matches);
+        $child = $DB->get_record('course_sections', [
+            'course' => $course->id, 'component' => 'mod_subsection', 'itemid' => $group->instance,
+        ], '*', MUST_EXIST);
+        $this->assertEquals($child->id, $DB->get_field('course_modules', 'section', ['id' => $cm->id]));
+        $this->assertEquals($attempts, $DB->get_records('quiz_attempts', ['quiz' => $quiz->id]));
+        $this->assertEquals($slots, $DB->get_records('quiz_slots', ['quizid' => $quiz->id]));
+        $this->assertEquals($grades, $DB->get_records('quiz_grades', ['quiz' => $quiz->id]));
+        $this->assertEquals($quiz, $DB->get_record('quiz', ['id' => $quiz->id], '*', MUST_EXIST));
+        $this->assertEquals($gradeitem, $DB->get_record('grade_items', ['id' => $gradeitem->id], '*', MUST_EXIST));
+        $this->assertEquals($gradebook, $DB->get_records('grade_grades', ['itemid' => $gradeitem->id]));
+        $this->assertSame('keep', course_structure::run((int)$course->id, $template, $json, true, '')['action']);
+        $this->assertSame('keep', assessment_quiz::run(...array_merge($params, [true, '']))['action']);
+        $this->assertSame('keep', assessment_quiz::run(...array_merge($mockparams, [true, '']))['action']);
+        $mockgroup = module_identity::find((int)$course->id, $desired['assessment_sections'][0]['years'][0]['idnumber']);
+        $mockgroup = reset($mockgroup);
+        $mockchild = $DB->get_record('course_sections', [
+            'course' => $course->id, 'component' => 'mod_subsection', 'itemid' => $mockgroup->instance,
+        ], '*', MUST_EXIST);
+        $this->assertEquals($mockchild->id,
+            $DB->get_field('course_modules', 'section', ['id' => $mockresult['quizcmid']]));
+        $this->assertSame('keep', course_structure::run((int)$course->id, $template, $json, true, '')['action']);
+        $this->getDataGenerator()->create_module('label', [
+            'course' => $course->id, 'section' => $child->section, 'name' => 'Unmanaged',
+        ]);
+        $this->assertSame('blocked', course_structure::run((int)$course->id, $template, $json, true, '')['action']);
+    }
+
+    public function test_new_assessment_quizzes_are_created_in_reviewed_year_subsections(): void {
+        global $DB;
+        $course = $this->course('assessment', ['exam' => 'jee-advanced']);
+        $params = [];
+        $years = [];
+        foreach ([['2026', '2026-2 english: test', '2026 - Paper 2'],
+                ['2026', '2026-1-english', '2026 - Paper 1'],
+                ['2025', '2025-1-english', '2025 - Paper 1']] as [$year, $paper, $name]) {
+            $path = "previous-year-question-bank/jee-advanced/{$year}/{$paper}/english";
+            [$context, $importid, $sha] = $this->import($path);
+            $id = 'bcm:assessment:' . substr(hash('sha256', $course->idnumber . ':previous-year:' . $path), 0, 32);
+            $params[] = [(int)$course->id, 'previous-year', $path, $name, $id, $context, $importid, $sha, 60, 60];
+            if (!isset($years[$year])) {
+                $years[$year] = ['year' => $year,
+                    'idnumber' => assessment_year_structure::year_identity($course->idnumber, 'previous-year', $year),
+                    'activities' => []];
+            }
+            $years[$year]['activities'][] = [
+                'idnumber' => $id, 'title' => $name, 'categorypath' => $path, 'expected_sha256' => $sha,
+            ];
+        }
+        $desired = ['course_identity' => $course->idnumber, 'layout' => 'assessment-years', 'sections' => [],
+            'assessment_sections' => [
+                ['id' => 'full-length-mock-tests', 'title' => 'Full Length Mock Tests', 'years' => []],
+                ['id' => 'previous-year-papers', 'title' => 'Previous Year Papers', 'years' => array_values($years)],
+            ]];
+        $json = json_encode($desired, JSON_THROW_ON_ERROR);
+        $template = str_repeat('a', 64);
+        $preview = course_structure::run((int)$course->id, $template, $json, true, '');
+        $this->assertSame([], $preview['blockers']);
+        course_structure::run((int)$course->id, $template, $json, false, $preview['planhash']);
+        foreach ($params as $quizparams) {
+            $preview = assessment_quiz::run(...array_merge($quizparams, [true, '']));
+            $result = assessment_quiz::run(...array_merge($quizparams, [false, $preview['planhash']]));
+            $this->assertSame('populate', $result['action']);
+        }
+        $this->assertSame('keep', course_structure::run((int)$course->id, $template, $json, true, '')['action']);
+        $map = $DB->get_record('local_bcm_subjects', [
+            'courseid' => $course->id, 'subjectkey' => 'assessment:previous-year-papers',
+        ], '*', MUST_EXIST);
+        $sequence = $DB->get_field('course_sections', 'sequence', ['id' => $map->sectionid], MUST_EXIST);
+        $ids = array_map('intval', explode(',', $sequence));
+        $expected = [];
+        foreach ($years as $group) {
+            $matches = module_identity::find((int)$course->id, $group['idnumber']);
+            $expected[] = (int)reset($matches)->id;
+        }
+        $this->assertSame($expected, $ids);
+    }
+
+    public function test_grouped_quiz_rejects_missing_year_and_binds_preview(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/course/lib.php');
+        $course = $this->course('assessment');
+        $path = 'previous-year-question-bank/neet-ug/2026/paper/english';
+        [$context, $importid, $sha] = $this->import($path);
+        $id = 'bcm:assessment:' . substr(hash('sha256', $course->idnumber . ':previous-year:' . $path), 0, 32);
+        $groupid = assessment_year_structure::year_identity($course->idnumber, 'previous-year', '2026');
+        $params = [(int)$course->id, 'previous-year', $path, '2026', $id, $context, $importid, $sha, 60, 60];
+        $desired = ['course_identity' => $course->idnumber, 'layout' => 'assessment-years', 'sections' => [],
+            'assessment_sections' => [
+                ['id' => 'full-length-mock-tests', 'title' => 'Full Length Mock Tests', 'years' => []],
+                ['id' => 'previous-year-papers', 'title' => 'Previous Year Papers', 'years' => [
+                    ['year' => '2026', 'idnumber' => $groupid, 'activities' => [
+                        ['idnumber' => $id, 'title' => '2026', 'categorypath' => $path, 'expected_sha256' => $sha],
+                    ]],
+                ]],
+            ]];
+        $json = json_encode($desired, JSON_THROW_ON_ERROR);
+        $preview = course_structure::run((int)$course->id, str_repeat('a', 64), $json, true, '');
+        course_structure::run((int)$course->id, str_repeat('a', 64), $json, false, $preview['planhash']);
+        $flatpreview = assessment_quiz::run(...array_merge($params, [true, '']));
+        $grouppreview = assessment_quiz::run(...array_merge($params, [true, '', '', true]));
+        $this->assertNotSame($flatpreview['planhash'], $grouppreview['planhash']);
+        try {
+            assessment_quiz::run(...array_merge($params, [false, $flatpreview['planhash'], '', true]));
+            $this->fail('A preview with a different placement requirement was accepted');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('pilotstale', $e->errorcode);
+        }
+        $matches = module_identity::find((int)$course->id, $groupid);
+        \core_courseformat\formatactions::cm($course->id)->delete((int)reset($matches)->id);
+        try {
+            assessment_quiz::run(...array_merge($params, [true, '', '', true]));
+            $this->fail('A missing year subsection was accepted');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('pilotquizconflict', $e->errorcode);
+        }
+    }
+
     public function test_assessment_rejects_cross_exam_or_language_source_before_import(): void {
         $course = $this->course('assessment');
         foreach (['previous-year-question-bank/jee-main/2026/paper/english',

@@ -62,10 +62,12 @@ class xml_preview {
                 continue;
             }
             if (!in_array($type, ['multichoice', 'matching', 'numerical', 'bsnegativenum', 'bsconditional',
+                    'bsbonusnum', 'bsbonuschoice',
                     'bsexactmulti', 'bsexactmatch'], true)) {
                 throw new \moodle_exception('xmltype', 'local_bosonanceqbank');
             }
-            if (in_array($type, ['bsnegativenum', 'bsconditional', 'bsexactmulti', 'bsexactmatch'], true)
+            if (in_array($type, ['bsnegativenum', 'bsconditional', 'bsbonusnum', 'bsbonuschoice',
+                    'bsexactmulti', 'bsexactmatch'], true)
                     && (!\question_bank::is_qtype_installed($type) || !get_config('qtype_' . $type, 'version'))) {
                 throw new \moodle_exception('xmltype', 'local_bosonanceqbank');
             }
@@ -85,8 +87,11 @@ class xml_preview {
             }
             if ($type === 'matching' || $type === 'bsexactmatch') {
                 self::validate_matching($xpath, $record);
-            } else if (in_array($type, ['multichoice', 'bsconditional', 'bsexactmulti'], true)) {
+            } else if (in_array($type, ['multichoice', 'bsconditional', 'bsbonuschoice', 'bsexactmulti'], true)) {
                 self::validate_multichoice($xpath, $record);
+                if ($type === 'bsbonuschoice' && ($defaultmark === null || $defaultmark <= 0)) {
+                    throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
+                }
                 if ($type === 'bsexactmulti'
                         && !in_array(self::text($xpath, $record, 'single'), ['false', '0'], true)) {
                     throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
@@ -98,6 +103,13 @@ class xml_preview {
                     }
                     $partial = self::text($xpath, $record, 'partialfraction');
                     $wrong = self::text($xpath, $record, 'wrongfraction');
+                    $exactnodes = $xpath->query('exactonly', $record);
+                    $exact = $exactnodes->length === 0 ? '0' : self::text($xpath, $record, 'exactonly');
+                    if (!in_array($exact, ['0', '1'], true)
+                            || ($exact === '1' && (int)get_config('qtype_bsconditional', 'version') < 2026120600)
+                            || ($exact === '1' && (float)$partial !== 0.0)) {
+                        throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
+                    }
                     if (!is_numeric($partial) || !is_numeric($wrong)
                             || !is_finite((float)$partial) || !is_finite((float)$wrong)
                             || (float)$partial < 0 || (float)$partial > 1 || (float)$wrong < -1 || (float)$wrong > 0
@@ -109,12 +121,35 @@ class xml_preview {
                     foreach ($xpath->query('answer', $record) as $answer) {
                         $correct += (float)$answer->getAttribute('fraction') > 0 ? 1 : 0;
                     }
-                    if (($correct - 1) * (float)$partial >= 1) {
+                    if (($correct - 1) * (float)$partial > 1) {
                         throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
+                    }
+                    $setnodes = $xpath->query('acceptedsets', $record);
+                    if ($setnodes->length > 1) {
+                        throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
+                    }
+                    if ($setnodes->length === 1) {
+                        $sets = self::text($xpath, $record, 'acceptedsets');
+                        if ($sets === '' || $exact !== '1'
+                                || (int)get_config('qtype_bsconditional', 'version') < 2026120601) {
+                            throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
+                        }
+                        \question_bank::get_qtype('bsconditional');
+                        $positive = [];
+                        $answers = $xpath->query('answer', $record);
+                        foreach ($answers as $index => $answer) {
+                            if ((float)$answer->getAttribute('fraction') > 0) {
+                                $positive[] = $index + 1;
+                            }
+                        }
+                        if (!\qtype_bsconditional::valid_accepted_sets($sets, $positive, $answers->length)) {
+                            throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
+                        }
                     }
                 }
             } else {
-                if ($type === 'bsnegativenum' && ($defaultmark === null || $defaultmark <= 0)) {
+                if (in_array($type, ['bsnegativenum', 'bsbonusnum'], true)
+                        && ($defaultmark === null || $defaultmark <= 0)) {
                     throw new \moodle_exception('xmlquestion', 'local_bosonanceqbank');
                 }
                 self::validate_numerical($xpath, $record, $type === 'bsnegativenum');

@@ -12,7 +12,8 @@ class course_structure {
         require_once($CFG->dirroot . '/course/modlib.php');
         require_once($CFG->libdir . '/resourcelib.php');
         $desired = self::parse_desired($desiredjson);
-        $course = primary_chapter::guard_course($courseid, $dryrun, ['subject', 'assessment']);
+        $allowusage = ($desired['layout'] ?? '') === 'assessment-years';
+        $course = primary_chapter::guard_course($courseid, $dryrun, ['subject', 'assessment'], $allowusage);
         self::require_module_capabilities($course);
         if (!preg_match('/^[0-9a-f]{64}$/D', $templatehash)
                 || (!$dryrun && !preg_match('/^[0-9a-f]{64}$/D', $expectedhash))) {
@@ -27,17 +28,36 @@ class course_structure {
         if (!$lock) {
             throw new \moodle_exception('pilotlock', 'local_bosonancecoursemanager');
         }
+        $banklocks = [];
         try {
-            $course = primary_chapter::guard_course($courseid, $dryrun, ['subject', 'assessment']);
+            $course = primary_chapter::guard_course($courseid, $dryrun, ['subject', 'assessment'], $allowusage);
             self::require_module_capabilities($course);
             $owner = catalog_provenance::owner($courseid);
             if ($desired['course_identity'] !== $owner->identity) {
                 throw new \moodle_exception('coursestructureinvalid', 'local_bosonancecoursemanager');
             }
             $chaptergroups = ($desired['layout'] ?? '') === 'chapter-groups';
+            $assessmentyears = ($desired['layout'] ?? '') === 'assessment-years';
+            if ($assessmentyears) {
+                $contexts = assessment_year_structure::bank_contexts($course, $desired);
+                foreach ($contexts as $contextid) {
+                    $banklock = \core\lock\lock_config::get_lock_factory('local_bosonanceqbank_import')
+                        ->get_lock('context_' . $contextid, 10);
+                    if (!$banklock) {
+                        throw new \moodle_exception('pilotlock', 'local_bosonancecoursemanager');
+                    }
+                    $banklocks[] = $banklock;
+                }
+                if ($contexts !== assessment_year_structure::bank_contexts($course, $desired)) {
+                    self::conflict();
+                }
+            }
             $state = $chaptergroups
                 ? chapter_group_structure::inspect($course, $owner, $desired)
                 : self::inspect($course, $owner, $desired);
+            if ($assessmentyears) {
+                $state = self::with_assessment_years($course, $owner, $desired, $state);
+            }
             $hash = hash('sha256', json_encode(
                 [$CFG->wwwroot, (int)$USER->id, $course, $owner, $desired, $state], JSON_THROW_ON_ERROR));
             if ($dryrun) {
@@ -56,10 +76,16 @@ class course_structure {
                 chapter_group_structure::apply($course, $owner, $desired, $state);
             } else {
                 self::create_missing($course, $owner, $desired, $state);
+                if ($assessmentyears) {
+                    assessment_year_structure::apply($course, $owner, $desired);
+                }
             }
             $state = $chaptergroups
                 ? chapter_group_structure::inspect($course, $owner, $desired)
                 : self::inspect($course, $owner, $desired);
+            if ($assessmentyears) {
+                $state = self::with_assessment_years($course, $owner, $desired, $state);
+            }
             if ($state['blockers']) {
                 self::conflict();
             }
@@ -69,6 +95,9 @@ class course_structure {
             $state = $chaptergroups
                 ? chapter_group_structure::inspect($course, $owner, $desired)
                 : self::inspect($course, $owner, $desired);
+            if ($assessmentyears) {
+                $state = self::with_assessment_years($course, $owner, $desired, $state);
+            }
             if ($state['blockers'] || $state['changes']) {
                 self::conflict();
             }
@@ -77,8 +106,21 @@ class course_structure {
             $state['action'] = $operations ? 'applied' : 'keep';
             return self::result(false, $hash, $courseid, $state);
         } finally {
+            foreach (array_reverse($banklocks) as $banklock) {
+                $banklock->release();
+            }
             $lock->release();
         }
+    }
+
+    private static function with_assessment_years(
+            \stdClass $course, \stdClass $owner, array $desired, array $state): array {
+        $years = assessment_year_structure::inspect($course, $owner, $desired);
+        $state['assessmentyears'] = $years;
+        $state['changes'] = array_values(array_unique(array_merge($state['changes'], $years['changes'])));
+        $state['blockers'] = array_values(array_unique(array_merge($state['blockers'], $years['blockers'])));
+        $state['action'] = $state['blockers'] ? 'blocked' : ($state['changes'] ? 'apply' : 'keep');
+        return $state;
     }
 
     private static function parse_desired(string $json): array {
@@ -91,7 +133,8 @@ class course_structure {
                 || array_diff(array_keys($desired), ['course_identity', 'layout', 'sections', 'assessment_sections'])
                 || !isset($desired['course_identity'], $desired['sections'], $desired['assessment_sections'])
                 || !is_string($desired['course_identity']) || trim($desired['course_identity']) !== $desired['course_identity']
-                || (isset($desired['layout']) && $desired['layout'] !== 'chapter-groups')
+                || (isset($desired['layout'])
+                    && !in_array($desired['layout'], ['chapter-groups', 'assessment-years'], true))
                 || (!preg_match('/^(neet-ug|jee-main|jee-advanced|wbjee):[a-z0-9-]+:class(11|12):'
                     . '[a-z]+(?:\\+[a-z]+)*$/D', $desired['course_identity'])
                     && !preg_match('/^bosonance-course-[a-z0-9]+(?:-[a-z0-9]+)*$/D', $desired['course_identity']))
@@ -212,7 +255,8 @@ class course_structure {
         }
         foreach ($desired['assessment_sections'] as $section) {
             if (!is_array($section) || array_is_list($section)
-                    || array_diff(array_keys($section), ['id', 'title'])
+                    || array_diff(array_keys($section),
+                        ($desired['layout'] ?? '') === 'assessment-years' ? ['id', 'title', 'years'] : ['id', 'title'])
                     || !isset($section['id'], $section['title'])
                     || !is_string($section['id']) || !is_string($section['title'])
                     || !in_array($section['id'], ['full-length-mock-tests', 'previous-year-papers'], true)
@@ -220,6 +264,9 @@ class course_structure {
                         ? 'Full Length Mock Tests' : 'Previous Year Papers')) {
                 throw new \moodle_exception('coursestructureinvalid', 'local_bosonancecoursemanager');
             }
+        }
+        if (($desired['layout'] ?? '') === 'assessment-years') {
+            assessment_year_structure::validate($desired);
         }
         return $desired;
     }

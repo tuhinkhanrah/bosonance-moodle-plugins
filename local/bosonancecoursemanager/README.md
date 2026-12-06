@@ -592,7 +592,13 @@ place for legacy courses. Simultaneous legacy/catalog ownership is a conflict.
   A subject accepts exactly its selected subject section and no assessment
   sections. An assessment accepts no subject sections and exactly
   `full-length-mock-tests` / `previous-year-papers`, using the existing canonical
-  titles and managed-section mappings. Existing blocker/reorder/hash rules apply.
+  titles and managed-section mappings. The optional `assessment-years` layout
+  creates year subsections newest first for both kinds. Its reviewed preview
+  moves only matching, audited managed quizzes from the parent section; it never
+  recreates or renames them. Unknown content, mismatched identities or audit
+  evidence, and stale previews block the move. Hidden assessment courses with
+  enrolments or attempts may use this migration, which preserves quiz IDs,
+  slots, attempts and grades. Existing flat layouts remain supported.
 * `primary_chapter`, `primary_tutorial_resource`, `primary_bank_quiz`, and tutorial
   deletion accept a subject only when its chapter identity's
   `exam:source:class:subject:chapter` matches all four stored selections. Chapter,
@@ -607,10 +613,17 @@ place for legacy courses. Simultaneous legacy/catalog ownership is a conflict.
   Previous-year paths must be
   `previous-year-question-bank/{exam}/{year[-pi|-pii]}/{paper segments}/{language}`;
   full mocks must be
-  `full-length-mock-papers/{exam}/{year}/{language}/test_NNN/full_paper`.
+  `full-length-mock-papers/{exam}/{year}/{language}/test_NNN/{paper}`.
+  Supported paper IDs include `full_paper`, JEE `paper1`/`paper2`, and WBJEE
+  `mathematics`/`physics_chemistry` as appropriate to the exam.
   Exact stored exam/language must match; empty/control/traversal segments are
   rejected. Historical paper segment names may include spaces and colons.
   Existing source audit, question-type, marks, timing and rename checks remain.
+  Set `yeargrouped` to require the managed year subsection; a missing or invalid
+  subsection blocks the operation and the requirement is bound to the preview
+  hash. The default is false for legacy callers.
+  In a grouped course with existing enrolments or attempts, the endpoint can
+  verify an existing populated quiz but cannot create, populate or rename one.
   Legacy assessment courses retain their original NEET UG Class 12 English
   restriction; this does not broaden legacy source acceptance.
 * Hubs and samples reject content and structure endpoints. Subjects cannot receive

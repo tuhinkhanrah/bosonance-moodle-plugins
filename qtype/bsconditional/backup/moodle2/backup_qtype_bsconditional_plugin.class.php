@@ -14,7 +14,7 @@ class backup_qtype_bsconditional_plugin extends backup_qtype_plugin {
         ]);
         $wrapper->add_child($options);
         $options->set_source_table('qtype_multichoice_options', ['questionid' => backup::VAR_PARENTID]);
-        $grading = new backup_nested_element('grading', ['id'], ['partialfraction', 'wrongfraction']);
+        $grading = new backup_nested_element('grading', ['id'], ['partialfraction', 'wrongfraction', 'exactonly', 'acceptedsets']);
         $wrapper->add_child($grading);
         $grading->set_source_table('qtype_bsconditional_options', ['questionid' => backup::VAR_PARENTID]);
         return $plugin;

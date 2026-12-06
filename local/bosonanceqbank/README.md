@@ -31,7 +31,7 @@ single-choice case where more than one answer has full credit. It registers
 table.
 
 Version 1.3.7 is installed/upgraded in the local Moodle 5.3.1 Docker stack;
-1.3.8 and 1.3.9 have not been deployed there. Version 1.3.7 passed **100 Moodle PHPUnit tests with 487 assertions** on
+1.3.8, 1.3.9 and 1.3.10 have not been deployed there. Version 1.3.7 passed **100 Moodle PHPUnit tests with 487 assertions** on
 PHP 8.4.28/MariaDB 12.3.2/PHPUnit 11.5.56, plus **33 Python CLI tests**.
 That validates the earlier source against the local isolated PHPUnit database and
 local runtime; it does not replace isolated-staging acceptance, a restricted
@@ -50,6 +50,15 @@ Version 1.3.9 additionally recognizes the separately installed
 [`bsexactmatch`](../../qtype/bsexactmatch/README.md) types. Both use a
 fixed +4/-1 rule and must not be used merely because an Exemplar question
 requires all-or-nothing marking. The source does not establish that deduction.
+
+Version 1.3.10 validates the `bsconditional` exact-set option and rejects it
+when the installed question type predates version 0.2.0. Older qbank versions
+and native Moodle XML import do not provide this version guard.
+
+Version 1.3.11 recognizes the separately installed `bsbonusnum` and
+`bsbonuschoice` question types and validates `bsconditional` alternative exact
+sets, rejecting them when the installed conditional type predates 0.3.0.
+Native Moodle XML import and older qbank versions do not provide this guard.
 
 Version 1.3.1 adds only the read-only `local_bosonanceqbank_get_bank` endpoint:
 administrator/bank-view authorized exact `qbank` module/context identity,

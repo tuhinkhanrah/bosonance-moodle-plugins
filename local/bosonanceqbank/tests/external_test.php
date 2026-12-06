@@ -219,12 +219,66 @@ final class external_test extends \advanced_testcase {
             str_replace('fraction="-25"', 'fraction="0"', $numeric),
             str_replace('<text>*</text>', '<text>*</text><fraction>-0.25</fraction>', $numeric),
             str_replace('<wrongfraction>-0.25</wrongfraction>', '', $multi),
-            str_replace('<partialfraction>0.25</partialfraction>', '<partialfraction>1</partialfraction>', $multi),
+            str_replace('<partialfraction>0.25</partialfraction>', '<partialfraction>1.1</partialfraction>', $multi),
         ] as $invalid) {
             $this->assert_error('xmlquestion', fn() => xml_preview::parse('<quiz>' . $invalid . '</quiz>'));
         }
         unset_config('version', 'qtype_bsnegativenum');
         $this->assert_error('xmltype', fn() => xml_preview::parse('<quiz>' . $numeric . '</quiz>'));
+    }
+
+    public function test_exact_only_preview_requires_updated_plugin(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        if ((int)get_config('qtype_bsconditional', 'version') < 2026120600) {
+            $this->markTestSkipped('Updated conditional question type is not installed.');
+        }
+        $multi = '<question type="bsconditional"><name><text>Exact</text></name>'
+            . '<questiontext><text>Choose.</text></questiontext><defaultgrade>4</defaultgrade>'
+            . '<single>false</single><partialfraction>0</partialfraction><wrongfraction>-0.5</wrongfraction>'
+            . '<exactonly>1</exactonly><answer fraction="50"><text>A</text></answer>'
+            . '<answer fraction="50"><text>B</text></answer><answer fraction="0"><text>C</text></answer></question>';
+        $this->assertCount(1, xml_preview::parse('<quiz>' . $multi . '</quiz>')['questions']);
+        $this->assert_error('xmlquestion', fn() => xml_preview::parse('<quiz>'
+            . str_replace('<partialfraction>0</partialfraction>', '<partialfraction>0.25</partialfraction>', $multi)
+            . '</quiz>'));
+        set_config('version', 2026112800, 'qtype_bsconditional');
+        $this->assert_error('xmlquestion', fn() => xml_preview::parse('<quiz>' . $multi . '</quiz>'));
+    }
+
+    public function test_alternative_set_preview_checks_schema_and_plugin_version(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        if ((int)get_config('qtype_bsconditional', 'version') < 2026120601) {
+            $this->markTestSkipped('Alternative-set conditional question type is not installed.');
+        }
+        $multi = '<question type="bsconditional"><name><text>Alternatives</text></name>'
+            . '<questiontext><text>Choose.</text></questiontext><defaultgrade>4</defaultgrade>'
+            . '<single>false</single><partialfraction>0</partialfraction><wrongfraction>-0.5</wrongfraction>'
+            . '<exactonly>1</exactonly><acceptedsets>[[1],[1,3]]</acceptedsets>'
+            . '<answer fraction="50"><text>A</text></answer>'
+            . '<answer fraction="0"><text>B</text></answer><answer fraction="50"><text>C</text></answer></question>';
+        $this->assertCount(1, xml_preview::parse('<quiz>' . $multi . '</quiz>')['questions']);
+        $this->assert_error('xmlquestion', fn() => xml_preview::parse('<quiz>'
+            . str_replace('[[1],[1,3]]', '[[1],[1,4]]', $multi) . '</quiz>'));
+        set_config('version', 2026120600, 'qtype_bsconditional');
+        $this->assert_error('xmlquestion', fn() => xml_preview::parse('<quiz>' . $multi . '</quiz>'));
+    }
+
+    public function test_bonus_preview_requires_installed_types(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        if (!get_config('qtype_bsbonusnum', 'version') || !get_config('qtype_bsbonuschoice', 'version')) {
+            $this->markTestSkipped('Bonus question types are not installed.');
+        }
+        $numeric = str_replace('type="numerical"', 'type="bsbonusnum"', $this->numerical_question_xml());
+        $choice = '<question type="bsbonuschoice"><name><text>Bonus</text></name>'
+            . '<questiontext><text>Choose.</text></questiontext><defaultgrade>4</defaultgrade>'
+            . '<single>true</single><answer fraction="100"><text>A</text></answer>'
+            . '<answer fraction="0"><text>B</text></answer></question>';
+        $this->assertCount(2, xml_preview::parse('<quiz>' . $numeric . $choice . '</quiz>')['questions']);
+        unset_config('version', 'qtype_bsbonuschoice');
+        $this->assert_error('xmltype', fn() => xml_preview::parse('<quiz>' . $choice . '</quiz>'));
     }
 
     public function test_exact_grading_types_import_and_export(): void {

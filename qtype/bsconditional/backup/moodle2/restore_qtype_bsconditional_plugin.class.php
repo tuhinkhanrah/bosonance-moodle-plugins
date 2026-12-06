@@ -31,6 +31,8 @@ class restore_qtype_bsconditional_plugin extends restore_qtype_multichoice_plugi
         }
         $question->options->partialfraction = $grading['partialfraction'];
         $question->options->wrongfraction = $grading['wrongfraction'];
+        $question->options->exactonly = $grading['exactonly'] ?? 0;
+        $question->options->acceptedsets = $grading['acceptedsets'] ?? '';
         return $question;
     }
 }

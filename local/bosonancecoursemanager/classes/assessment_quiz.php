@@ -7,14 +7,14 @@ class assessment_quiz {
     public static function run(int $courseid, string $kind, string $categorypath, string $quizname,
             string $quizidnumber, int $bankcontextid, int $importid, string $sourcesha256,
             int $secondsperquestion, int $graceperiod, bool $dryrun, string $expectedhash,
-            string $expectedoldname = ''): array {
+            string $expectedoldname = '', bool $yeargrouped = false): array {
         global $CFG, $DB, $USER;
 
         require_once($CFG->dirroot . '/course/lib.php');
         require_once($CFG->dirroot . '/course/modlib.php');
         require_once($CFG->dirroot . '/mod/quiz/locallib.php');
         require_once($CFG->libdir . '/questionlib.php');
-        $course = primary_chapter::guard_course($courseid, $dryrun, ['assessment']);
+        $course = primary_chapter::guard_course($courseid, $dryrun, ['assessment'], true);
         $owner = catalog_provenance::owner($courseid);
         $catalog = catalog_provenance::course($courseid, ['assessment']);
         $exam = $catalog ? $catalog['metadata']['exam'] : 'neet-ug';
@@ -24,14 +24,10 @@ class assessment_quiz {
             : ($kind === 'full-mock'
                 ? '~^full-length-mock-papers/neet-ug/[0-9]{4}/english/test_[0-9]{3}/full_paper$~D' : '');
         if ($catalog) {
-            $prefix = preg_quote($exam, '~');
-            $suffix = preg_quote($language, '~');
             $pattern = $kind === 'previous-year'
-                ? '~^previous-year-question-bank/' . $prefix . '/[0-9]{4}(?:-(?:pi|pii))?/'
-                    . '(?:[^/\x00-\x1f\x7f]+/){1,6}' . $suffix . '$~D'
+                ? self::previous_category_pattern($exam, $language)
                 : ($kind === 'full-mock'
-                    ? '~^full-length-mock-papers/' . $prefix . '/[0-9]{4}/' . $suffix
-                        . '/test_[0-9]{3}/full_paper$~D' : '');
+                    ? self::mock_category_pattern($exam, $language) : '');
         }
         $identity = 'bcm:assessment:' . substr(hash('sha256', $owner->identity . ':' . $kind . ':' . $categorypath), 0, 32);
         $yearmatch = [];
@@ -63,7 +59,7 @@ class assessment_quiz {
         }
         $banklock = null;
         try {
-            $course = primary_chapter::guard_course($courseid, $dryrun, ['assessment']);
+            $course = primary_chapter::guard_course($courseid, $dryrun, ['assessment'], true);
             $currentowner = catalog_provenance::owner($courseid);
             if ($currentowner != $owner) {
                 self::conflict();
@@ -79,6 +75,47 @@ class assessment_quiz {
             $expectedsectionname = $kind === 'full-mock' ? 'Full Length Mock Tests' : 'Previous Year Papers';
             if (!$section->section || $section->component !== null || $section->visible
                     || $section->name !== $expectedsectionname) {
+                self::conflict();
+            }
+            $parentsection = $section;
+            $yearcm = false;
+            if ($catalog) {
+                $parts = explode('/', $categorypath);
+                if (!preg_match('/^([0-9]{4})(?:-(?:pi|pii))?$/D', $parts[2] ?? '', $match)) {
+                    self::conflict();
+                }
+                $yearidentity = assessment_year_structure::year_identity($owner->identity, $kind, $match[1]);
+                $matches = module_identity::find($courseid, $yearidentity);
+                if (count($matches) > 1) {
+                    self::conflict();
+                }
+                $yearcm = $matches ? reset($matches) : false;
+                if ($yeargrouped && !$yearcm) {
+                    self::conflict();
+                }
+                if ($yearcm) {
+                    if ($DB->get_field('modules', 'name', ['id' => $yearcm->module], MUST_EXIST) !== 'subsection'
+                            || (int)$yearcm->section !== (int)$parentsection->id
+                            || $yearcm->visible || $yearcm->deletioninprogress
+                            || $DB->get_field('subsection', 'name', ['id' => $yearcm->instance]) !== $match[1]) {
+                        self::conflict();
+                    }
+                    $section = $DB->get_record('course_sections', [
+                        'course' => $courseid, 'component' => 'mod_subsection', 'itemid' => $yearcm->instance,
+                    ], '*', MUST_EXIST);
+                    if (!$section->section || $section->visible || $section->name !== $match[1]) {
+                        self::conflict();
+                    }
+                } else {
+                    foreach ($DB->get_records('course_modules', [
+                        'course' => $courseid, 'section' => $parentsection->id,
+                    ]) as $cm) {
+                        if (str_starts_with(module_identity::identity($courseid, $cm), 'bcm:assessment-year:')) {
+                            self::conflict();
+                        }
+                    }
+                }
+            } else if ($yeargrouped) {
                 self::conflict();
             }
             $bank = shared_quiz::bank($bankcontextid);
@@ -126,6 +163,9 @@ class assessment_quiz {
                 self::conflict();
             }
             $slots = $quiz ? quiz_pilot::slots((int)$quiz->id, \context_module::instance($quizcm->id)->id) : [];
+            if (primary_chapter::has_existing_usage($courseid) && (!$yearcm || !$quiz || !$slots || $rename)) {
+                self::conflict();
+            }
             if ($quiz) {
                 quiz_pilot::check_slots($quiz, $questions, $slots, $quiz->name, $quiz->name);
             }
@@ -134,9 +174,10 @@ class assessment_quiz {
             }
             $files = $DB->get_records('files', ['contextid' => $bankcontextid], 'id',
                 'id,component,filearea,itemid,filepath,filename,contenthash');
-            $hash = hash('sha256', json_encode([$CFG->wwwroot, (int)$USER->id, $course, $currentowner, $section,
+            $hash = hash('sha256', json_encode([$CFG->wwwroot, (int)$USER->id, $course, $currentowner,
+                $parentsection, $yearcm, $section,
                 $kind, $categorypath, $quizname, $quizidnumber, $secondsperquestion, $graceperiod,
-                $quizcm, $quiz, $bank, $sources, $questions, $slots, $files, $expectedoldname, $attemptcount],
+                $quizcm, $quiz, $bank, $sources, $questions, $slots, $files, $expectedoldname, $attemptcount, $yeargrouped],
                 JSON_THROW_ON_ERROR));
             if ($dryrun) {
                 $result = quiz_pilot::result(true, $hash, $quizcm ?: (object)['id' => 0], $questions, $slots);
@@ -190,6 +231,26 @@ class assessment_quiz {
             }
             $lock->release();
         }
+    }
+
+    public static function previous_category_pattern(string $exam, string $language): string {
+        return '~^previous-year-question-bank/' . preg_quote($exam, '~') . '/[0-9]{4}(?:-(?:pi|pii))?/'
+            . '(?:[^/\x00-\x1f\x7f]+/){1,6}' . preg_quote($language, '~') . '$~D';
+    }
+
+    public static function mock_category_pattern(string $exam, string $language): string {
+        $papers = match ($exam) {
+            'neet-ug' => 'full_paper',
+            'jee-main' => 'full_paper|paper1',
+            'jee-advanced' => 'full_paper|paper1|paper2',
+            'wbjee' => 'full_paper|mathematics|physics_chemistry',
+            default => '',
+        };
+        if ($papers === '') {
+            self::conflict();
+        }
+        return '~^full-length-mock-papers/' . preg_quote($exam, '~') . '/[0-9]{4}/'
+            . preg_quote($language, '~') . '/test_[0-9]{3}/(?:' . $papers . ')$~D';
     }
 
     private static function conflict(): never {

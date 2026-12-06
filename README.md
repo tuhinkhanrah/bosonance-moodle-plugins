@@ -10,6 +10,8 @@ Source and Moodle PHPUnit tests (validated on Moodle 5.3.1):
 | `local_bosonanceqbank` | Question-bank inspection, import and guarded operations | [README](local/bosonanceqbank/README.md) |
 | `qtype_bsconditional` | Conditional multi-response scoring | [README](qtype/bsconditional/README.md) |
 | `qtype_bsnegativenum` | Numerical scoring with negative marks | [README](qtype/bsnegativenum/README.md) |
+| `qtype_bsbonusnum` | Full marks for numerical attempts, including blanks | [README](qtype/bsbonusnum/README.md) |
+| `qtype_bsbonuschoice` | Full marks for multiple-choice attempts, including blanks | [README](qtype/bsbonuschoice/README.md) |
 | `qtype_bsexactmulti` | Fixed +4/-1 all-or-nothing multi-response | [README](qtype/bsexactmulti/README.md) |
 | `qtype_bsexactmatch` | Fixed +4/-1 all-or-nothing matching | [README](qtype/bsexactmatch/README.md) |
 
