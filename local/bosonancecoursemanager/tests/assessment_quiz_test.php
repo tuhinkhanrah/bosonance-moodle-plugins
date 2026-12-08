@@ -91,6 +91,30 @@ final class assessment_quiz_test extends \advanced_testcase {
         assessment_endpoint::execute(...$parameters);
     }
 
+    public function test_reviewed_total_duration_is_independent_of_question_count(): void {
+        global $DB;
+
+        $parameters = $this->fixture();
+        $parameters[8] = 0;
+        $preview = assessment_endpoint::execute(...array_merge($parameters, [true, '', '', false, 11700]));
+        $different = assessment_endpoint::execute(...array_merge($parameters, [true, '', '', false, 10800]));
+        $this->assertNotSame($preview['planhash'], $different['planhash']);
+        set_config('enableassessmentquiz', 1, 'local_bosonancecoursemanager');
+        try {
+            assessment_endpoint::execute(...array_merge($parameters, [false, $preview['planhash'], '', false, 10800]));
+            $this->fail('A changed duration must invalidate the preview');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('pilotstale', $exception->errorcode);
+        }
+        $applied = assessment_endpoint::execute(...array_merge($parameters, [false, $preview['planhash'], '', false, 11700]));
+        $cm = get_coursemodule_from_id('quiz', $applied['quizcmid'], $parameters[0], false, MUST_EXIST);
+        $this->assertSame(11700, (int)$DB->get_field('quiz', 'timelimit', ['id' => $cm->instance]));
+        $this->assertSame('keep', assessment_endpoint::execute(
+            ...array_merge($parameters, [true, '', '', false, 11700]))['action']);
+        $this->expectException(\moodle_exception::class);
+        assessment_endpoint::execute(...array_merge($parameters, [true, '', '', false, 10800]));
+    }
+
     public function test_class11_is_rejected(): void {
         $parameters = $this->fixture('neet-ug:ncert:class11:english');
         try {

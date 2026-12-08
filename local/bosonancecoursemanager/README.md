@@ -3,6 +3,13 @@
 Commands using `../bosonance-moodle-cli/` assume sibling checkouts and are
 run from the plugin repository root.
 
+Source candidate 0.6.27 adds an explicit total-duration option to assessment
+quiz operations. A reviewed `durationseconds` requires
+`secondsperquestion=0`; zero duration retains the legacy per-question mode.
+The duration is bound to the preview hash, and a populated quiz with different
+timing is rejected rather than retimed. Upgrade the plugin before using the
+CLI's reviewed per-paper duration manifests.
+
 Source candidate 0.6.25 accepts more than four chapter sections in grouped
 subject plans while retaining the legacy subject-section limit. It also
 corrects intermediate migration validation and new activity placement. The

@@ -160,5 +160,8 @@ function xmldb_local_bosonancecoursemanager_upgrade($oldversion): bool {
     if ($oldversion < 2026120102) {
         upgrade_plugin_savepoint(true, 2026120102, 'local', 'bosonancecoursemanager');
     }
+    if ($oldversion < 2026120800) {
+        upgrade_plugin_savepoint(true, 2026120800, 'local', 'bosonancecoursemanager');
+    }
     return true;
 }

@@ -7,7 +7,7 @@ class assessment_quiz {
     public static function run(int $courseid, string $kind, string $categorypath, string $quizname,
             string $quizidnumber, int $bankcontextid, int $importid, string $sourcesha256,
             int $secondsperquestion, int $graceperiod, bool $dryrun, string $expectedhash,
-            string $expectedoldname = '', bool $yeargrouped = false): array {
+            string $expectedoldname = '', bool $yeargrouped = false, int $durationseconds = 0): array {
         global $CFG, $DB, $USER;
 
         require_once($CFG->dirroot . '/course/lib.php');
@@ -42,7 +42,10 @@ class assessment_quiz {
                 || $quizname === '' || trim($quizname) !== $quizname || mb_strlen($quizname) > 255
                 || clean_param($quizname, PARAM_TEXT) !== $quizname || preg_match('/[\x00-\x1f\x7f]/', $quizname)
                 || $importid < 1 || !preg_match('/^[0-9a-f]{64}$/D', $sourcesha256)
-                || $secondsperquestion < 1 || $secondsperquestion > 3600 || $graceperiod < 1 || $graceperiod > 3600
+                || $graceperiod < 1 || $graceperiod > 3600
+                || ($durationseconds === 0 && ($secondsperquestion < 1 || $secondsperquestion > 3600))
+                || ($durationseconds !== 0 && ($durationseconds < 1 || $durationseconds > 86400
+                    || $secondsperquestion !== 0))
                 || ($expectedoldname !== '' && ($kind !== 'previous-year'
                     || !preg_match('/^Year [1-9][0-9]*$/D', $expectedoldname) || $quizname !== $yearname))
                 || (!$dryrun && !preg_match('/^[0-9a-f]{64}$/D', $expectedhash))
@@ -141,7 +144,7 @@ class assessment_quiz {
             }
             [$questions, $sources] = quiz_pilot::questions([$importid], $bankcontextid, $categorypath, $sourcesha256,
                 [], ['multichoice', 'match', 'numerical'], 250);
-            $timelimit = count($questions) * $secondsperquestion;
+            $timelimit = $durationseconds ?: count($questions) * $secondsperquestion;
             $rename = $quiz && $expectedoldname !== '' && $quiz->name === $expectedoldname;
             if ($expectedoldname !== '' && (!$quiz || (!$rename && $quiz->name !== $quizname))) {
                 self::conflict();
@@ -174,11 +177,14 @@ class assessment_quiz {
             }
             $files = $DB->get_records('files', ['contextid' => $bankcontextid], 'id',
                 'id,component,filearea,itemid,filepath,filename,contenthash');
-            $hash = hash('sha256', json_encode([$CFG->wwwroot, (int)$USER->id, $course, $currentowner,
+            $hashdata = [$CFG->wwwroot, (int)$USER->id, $course, $currentowner,
                 $parentsection, $yearcm, $section,
                 $kind, $categorypath, $quizname, $quizidnumber, $secondsperquestion, $graceperiod,
-                $quizcm, $quiz, $bank, $sources, $questions, $slots, $files, $expectedoldname, $attemptcount, $yeargrouped],
-                JSON_THROW_ON_ERROR));
+                $quizcm, $quiz, $bank, $sources, $questions, $slots, $files, $expectedoldname, $attemptcount, $yeargrouped];
+            if ($durationseconds) {
+                $hashdata[] = $durationseconds;
+            }
+            $hash = hash('sha256', json_encode($hashdata, JSON_THROW_ON_ERROR));
             if ($dryrun) {
                 $result = quiz_pilot::result(true, $hash, $quizcm ?: (object)['id' => 0], $questions, $slots);
                 $result['action'] = $rename ? 'rename' : ($quiz ? ($slots ? 'keep' : 'populate') : 'create');

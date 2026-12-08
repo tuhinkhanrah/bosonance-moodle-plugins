@@ -25,19 +25,21 @@ class assessment_quiz extends external_api {
             'expectedhash' => new external_value(PARAM_ALPHANUM, 'Reviewed plan hash', VALUE_DEFAULT, ''),
             'expectedoldname' => new external_value(PARAM_TEXT, 'Exact legacy name to rename, or empty', VALUE_DEFAULT, ''),
             'yeargrouped' => new external_value(PARAM_BOOL, 'Require the managed year subsection', VALUE_DEFAULT, false),
+            'durationseconds' => new external_value(PARAM_INT, 'Total quiz duration in seconds, or zero for legacy pacing',
+                VALUE_DEFAULT, 0),
         ]);
     }
 
     public static function execute(int $courseid, string $kind, string $categorypath, string $quizname,
             string $quizidnumber, int $bankcontextid, int $importid, string $sourcesha256,
             int $secondsperquestion, int $graceperiod, bool $dryrun = true, string $expectedhash = '',
-            string $expectedoldname = '', bool $yeargrouped = false): array {
+            string $expectedoldname = '', bool $yeargrouped = false, int $durationseconds = 0): array {
         $params = self::validate_parameters(self::execute_parameters(), [
             'courseid' => $courseid, 'kind' => $kind, 'categorypath' => $categorypath, 'quizname' => $quizname,
             'quizidnumber' => $quizidnumber, 'bankcontextid' => $bankcontextid, 'importid' => $importid,
             'sourcesha256' => $sourcesha256, 'secondsperquestion' => $secondsperquestion, 'graceperiod' => $graceperiod,
             'dryrun' => $dryrun, 'expectedhash' => $expectedhash, 'expectedoldname' => $expectedoldname,
-            'yeargrouped' => $yeargrouped,
+            'yeargrouped' => $yeargrouped, 'durationseconds' => $durationseconds,
         ]);
         access::require_admin();
         self::validate_context(\context_course::instance($params['courseid']));
@@ -46,7 +48,7 @@ class assessment_quiz extends external_api {
             $params['courseid'], $params['kind'], $params['categorypath'], $params['quizname'],
             $params['quizidnumber'], $params['bankcontextid'], $params['importid'], $params['sourcesha256'],
             $params['secondsperquestion'], $params['graceperiod'], $params['dryrun'], $params['expectedhash'],
-            $params['expectedoldname'], $params['yeargrouped']);
+            $params['expectedoldname'], $params['yeargrouped'], $params['durationseconds']);
     }
 
     public static function execute_returns(): external_single_structure {
